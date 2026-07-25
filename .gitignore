@@ -1,6 +1,6 @@
 # secrets
 .env
-
+searchagent/mcp_server/jobspy-mcp-server/
 # python cache
 __pycache__/
 *.pyc
