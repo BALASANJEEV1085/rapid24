@@ -1,0 +1,23 @@
+# secrets
+.env
+
+# python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# virtual environment
+.venv/
+venv/
+env/
+
+# IDE/editor
+.vscode/
+.idea/
+
+# OS junk
+.DS_Store
+
+# data (local test files, don't want to commit large/changing files)
+data/*
+!data/sample_resume.pdf
