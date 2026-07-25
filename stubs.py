@@ -20,7 +20,7 @@ def build_profile(parsed: ParsedResume) -> CandidateProfile:
         "key_skills": ["Python", "AWS", "PostgreSQL"],
     }
 
-def search_jobs(profile: CandidateProfile) -> list[JobListing]:
+def search_jobs(profile: dict) -> list[dict]:
     return [
         {
             "job_id": "job_001",
@@ -29,6 +29,7 @@ def search_jobs(profile: CandidateProfile) -> list[JobListing]:
             "location": "Remote",
             "required_skills": ["Python", "AWS"],
             "description": "We're looking for a backend engineer...",
+            "link": "https://example.com/fake-job-001",   # new
         }
     ]
 

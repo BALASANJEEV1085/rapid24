@@ -20,6 +20,7 @@ class JobListing(TypedDict):
     location: str
     required_skills: list[str]
     description: str
+    link: str
 
 class RankedResult(TypedDict):
     jobs: list[JobListing]
