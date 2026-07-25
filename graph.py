@@ -2,10 +2,10 @@
 import time
 from langgraph.graph import StateGraph, END
 from schemas import PipelineState
-from stubs import parse_resume, build_profile, search_jobs, rank_jobs
+from stubs import search_jobs, rank_jobs
 # later, one at a time, swap the line above for:
-# from parser import parse_resume
-# from profile_agent import build_profile
+from parser import parse_resume
+from profile_agent import build_profile
 # from job_search_agent import search_jobs
 # from ranker_agent import rank_jobs
 

@@ -1,8 +1,8 @@
-# main.py
 from dotenv import load_dotenv
-from graph import build_graph
-
 load_dotenv()
+
+import sys
+from graph import build_graph
 
 def main():
     app = build_graph()
