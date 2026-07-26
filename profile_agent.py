@@ -1,111 +1,92 @@
-"""
-profile_agent.py
-
-build_profile(parsed: ParsedResume) -> CandidateProfile
-Rule-based (no LLM call) — fast, free, deterministic.
-"""
-
-import re
+# profile_agent.py
+import os
+import json
+from langchain_google_genai import ChatGoogleGenerativeAI
 from schemas import ParsedResume, CandidateProfile
 
-DOMAIN_KEYWORDS = {
-    "backend/infrastructure": ["backend", "python", "java", "golang", "node", "postgresql",
-                                "aws", "docker", "kubernetes", "api", "microservices"],
-    "frontend": ["frontend", "react", "vue", "angular", "javascript", "typescript", "css", "html"],
-    "fullstack": ["fullstack", "full stack", "full-stack", "mern", "mean", "django", "flask"],
-    "data_science/ai": ["data science", "machine learning", "deep learning", "ai", "ml",
-                         "pandas", "pytorch", "tensorflow", "nlp", "llm"],
-    "devops/cloud": ["devops", "cloud", "terraform", "ansible", "ci/cd", "jenkins", "azure", "gcp"],
-    "mobile": ["mobile", "android", "ios", "flutter", "react native", "swift", "kotlin"],
-}
 
-CANONICAL_SKILL_MAP = {
-    "js": "JavaScript", "javascript": "JavaScript", "ts": "TypeScript", "typescript": "TypeScript",
-    "py": "Python", "python": "Python", "react.js": "React", "reactjs": "React", "react": "React",
-    "node.js": "Node.js", "nodejs": "Node.js", "node": "Node.js",
-    "postgres": "PostgreSQL", "postgresql": "PostgreSQL",
-    "k8s": "Kubernetes", "kubernetes": "Kubernetes",
-    "aws": "AWS", "gcp": "GCP", "azure": "Azure", "docker": "Docker",
-}
+def _normalize_content(content) -> str:
+    """response.content can be a plain string OR a list of content blocks,
+    depending on the model — normalize to a string either way."""
+    if isinstance(content, list):
+        return "".join(
+            block.get("text", "") if isinstance(block, dict) else str(block)
+            for block in content
+        ).strip()
+    return content.strip()
 
 
-def clean_and_canonicalize_skills(skills: list[str]) -> list[str]:
-    cleaned, seen = [], set()
-    for skill in skills:
-        if not skill or not isinstance(skill, str):
-            continue
-        for sub in re.split(r"[,/;|]", skill):
-            s = sub.strip()
-            if not s:
-                continue
-            canonical = CANONICAL_SKILL_MAP.get(s.lower(), s)
-            if canonical.lower() not in seen:
-                seen.add(canonical.lower())
-                cleaned.append(canonical)
-    return cleaned
+llm = ChatGoogleGenerativeAI(
+    model="gemini-3.5-flash",
+    google_api_key=os.environ["GEMINI_API_KEY"],
+)
 
+PROMPT_TEMPLATE = """You are a technical recruiter analyzing a candidate's resume.
 
-def determine_seniority(years: float, title: str) -> str:
-    t = (title or "").lower()
-    if any(kw in t for kw in ["principal", "staff", "architect"]):
-        return "principal/lead"
-    if any(kw in t for kw in ["lead", "head of", "director", "manager"]):
-        return "lead"
-    if any(kw in t for kw in ["senior", "sr."]):
-        return "senior"
-    if years >= 8:
-        return "principal/lead"
-    if years >= 6:
-        return "senior"
-    if years >= 3:
-        return "mid"
-    if years > 0:
-        return "junior"
-    return "entry"
+Given the following parsed resume data, infer the candidate's career profile.
+Return ONLY valid JSON, no markdown formatting, no explanation, matching this exact shape:
+{{
+  "title": "their primary/current professional title, e.g. Senior Backend Engineer",
+  "seniority": "one of: entry, junior, mid, senior, lead, principal/lead",
+  "domain": "their primary technical domain, e.g. backend/infrastructure, frontend, fullstack, data_science/ai, devops/cloud, mobile, general_software",
+  "key_skills": ["list", "of", "their", "strongest", "and", "most", "relevant", "skills"]
+}}
 
+Base seniority on total years of experience and role titles, not just the most recent title.
+Base domain on the technologies and skills actually used across their experience, not just keywords.
+Limit key_skills to the 5-10 most relevant/strongest skills, not a full skill dump.
 
-def determine_domain(skills: list[str], title: str, raw_text: str) -> str:
-    title_s, skills_s, corpus_s = (title or "").lower(), " ".join(s.lower() for s in skills), (raw_text or "").lower()
-    if "fullstack" in title_s or "full-stack" in title_s or "full stack" in title_s:
-        return "fullstack"
-    scores = {}
-    for domain, keywords in DOMAIN_KEYWORDS.items():
-        score = 0
-        for kw in keywords:
-            pattern = r"\b" + re.escape(kw) + r"\b"
-            score += 3 * bool(re.search(pattern, title_s))
-            score += 2 * bool(re.search(pattern, skills_s))
-            score += 1 * bool(re.search(pattern, corpus_s))
-        scores[domain] = score
-    best = max(scores, key=scores.get) if scores else "general_software"
-    return best if scores.get(best, 0) > 0 else "general_software"
-
-
-def extract_primary_title(experience: list[dict], raw_text: str) -> str:
-    if experience and isinstance(experience[0], dict) and experience[0].get("title"):
-        return experience[0]["title"].strip()
-    match = re.search(
-        r"(Senior|Junior|Lead|Principal|Staff)?\s*(Backend|Frontend|Fullstack|Data|DevOps|Software|Cloud|Mobile)?\s*(Engineer|Developer|Architect|Scientist)",
-        raw_text or "", re.IGNORECASE,
-    )
-    return match.group(0).strip() if match else "Software Engineer"
+Resume skills: {skills}
+Resume experience: {experience}
+Resume education: {education}
+Resume raw text (for additional context): {raw_text}
+"""
 
 
 def build_profile(parsed: ParsedResume) -> CandidateProfile:
-    experience = parsed.get("experience", [])
-    raw_text = parsed.get("raw_text", "")
-
-    total_years = sum(
-        exp.get("years", 0) for exp in experience
-        if isinstance(exp, dict) and isinstance(exp.get("years"), (int, float))
+    prompt = PROMPT_TEMPLATE.format(
+        skills=parsed.get("skills", []),
+        experience=parsed.get("experience", []),
+        education=parsed.get("education", []),
+        raw_text=parsed.get("raw_text", "")[:3000],
     )
 
-    key_skills = clean_and_canonicalize_skills(parsed.get("skills", []))
-    title = extract_primary_title(experience, raw_text)
+    response = llm.invoke(prompt)
+    content = _normalize_content(response.content)
+
+    if content.startswith("```"):
+        content = content.strip("`")
+        if content.startswith("json"):
+            content = content[4:]
+        content = content.strip()
+
+    try:
+        result = json.loads(content)
+    except json.JSONDecodeError:
+        print(f"[profile_agent] WARNING: Gemini returned non-JSON, using fallback. Raw output: {content[:200]}")
+        result = {
+            "title": "Software Engineer",
+            "seniority": "mid",
+            "domain": "general_software",
+            "key_skills": parsed.get("skills", [])[:10],
+        }
 
     return {
-        "title": title,
-        "seniority": determine_seniority(total_years, title),
-        "domain": determine_domain(key_skills, title, raw_text),
-        "key_skills": key_skills,
+        "title": result.get("title", "Software Engineer"),
+        "seniority": result.get("seniority", "mid"),
+        "domain": result.get("domain", "general_software"),
+        "key_skills": result.get("key_skills", []),
     }
+
+
+if __name__ == "__main__":
+    fake_parsed = {
+        "raw_text": "Jane Doe, Senior Backend Engineer, 6 years Python/AWS experience...",
+        "skills": ["Python", "AWS", "PostgreSQL", "Docker"],
+        "experience": [
+            {"title": "Backend Engineer", "company": "Acme Corp", "years": 3},
+            {"title": "Senior Backend Engineer", "company": "Beta Inc", "years": 3},
+        ],
+        "education": [{"degree": "BS Computer Science", "school": "State University"}],
+    }
+    print(json.dumps(build_profile(fake_parsed), indent=2))
