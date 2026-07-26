@@ -1,9 +1,3 @@
-"""
-vector_store.py
-
-Shared Pinecone client — used by parser.py (resumes namespace) and
-job_search_agent.py (jobs namespace).
-"""
 
 import os
 from pinecone import Pinecone
